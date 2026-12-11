@@ -52,16 +52,23 @@ local function layout()
     end
 end
 
-local function mouseFocus()
-    if GetMouseFoci then return GetMouseFoci()[1] end
-    if GetMouseFocus then return GetMouseFocus() end
+local function foci()
+    if GetMouseFoci then return GetMouseFoci() end
+    if GetMouseFocus then return { GetMouseFocus() } end
     return nil
 end
 
+-- A forbidden child used to abort the walk, so a scroll frame under a protected button was painted as a
+-- plain window. Skip those and look at every focus: with mouse propagation the wheel-enabled frame is
+-- often not the top one, and not always its parent.
 local function takesWheel(frame)
     while frame and frame ~= UIParent do
-        if frame.IsForbidden and frame:IsForbidden() then return false end
-        if frame.IsMouseWheelEnabled and frame:IsMouseWheelEnabled() then return true end
+        if frame ~= WorldFrame and not (frame.IsForbidden and frame:IsForbidden()) then
+            if frame.IsMouseWheelEnabled then
+                local ok, enabled = pcall(frame.IsMouseWheelEnabled, frame)
+                if ok and enabled then return true end
+            end
+        end
         frame = frame.GetParent and frame:GetParent() or nil
     end
     return false
@@ -69,14 +76,18 @@ end
 
 local state
 marker:SetScript("OnUpdate", function()
-    local focus = mouseFocus()
-    local now
-    if focus == nil or focus == WorldFrame then
-        now = "world"
-    elseif takesWheel(focus) then
-        now = "scroll"
-    else
-        now = "window"
+    local list = foci()
+    local now = "world"
+    if list then
+        for _, frame in ipairs(list) do
+            if frame and frame ~= WorldFrame then
+                now = "window"
+                if takesWheel(frame) then
+                    now = "scroll"
+                    break
+                end
+            end
+        end
     end
     if now ~= state then
         state = now
