@@ -58,19 +58,69 @@ local function foci()
     return nil
 end
 
--- A forbidden child used to abort the walk, so a scroll frame under a protected button was painted as a
--- plain window. Skip those and look at every focus: with mouse propagation the wheel-enabled frame is
--- often not the top one, and not always its parent.
-local function takesWheel(frame)
-    while frame and frame ~= UIParent do
-        if frame ~= WorldFrame and not (frame.IsForbidden and frame:IsForbidden()) then
-            if frame.IsMouseWheelEnabled then
-                local ok, enabled = pcall(frame.IsMouseWheelEnabled, frame)
-                if ok and enabled then return true end
-            end
+-- Two shapes show up. A list puts the wheel on a parent of the row under the cursor, so the walk goes
+-- up. The quest window is the other way: QuestFrame takes the mouse, and the scroll frame is a child
+-- of that panel. It still receives the wheel, but it is never the focus and never an ancestor of it.
+-- A forbidden frame used to abort the walk, so a scroll frame under a protected button was painted as
+-- a plain window. Skip those and keep going.
+local MAX_WALK = 32
+local MAX_DESCENDANTS = 400
+
+local function forbidden(frame)
+    if not frame.IsForbidden then return false end
+    local ok, result = pcall(frame.IsForbidden, frame)
+    return ok and result or false
+end
+
+local function wheelEnabled(frame)
+    if not frame or frame == WorldFrame or frame == UIParent or forbidden(frame) then return false end
+    if not frame.IsMouseWheelEnabled then return false end
+    local ok, enabled = pcall(frame.IsMouseWheelEnabled, frame)
+    return ok and enabled or false
+end
+
+local function parentOf(frame)
+    if not frame.GetParent then return nil end
+    local ok, parent = pcall(frame.GetParent, frame)
+    if ok then return parent end
+    return nil
+end
+
+-- Geometry, not mouse-enabled: the quest scroll frame is not mouse-enabled, but the cursor is over it.
+local function underCursor(frame)
+    if not frame or forbidden(frame) or not frame.IsVisible or not frame.IsMouseOver then return false end
+    local ok, visible = pcall(frame.IsVisible, frame)
+    if not ok or not visible then return false end
+    local okOver, over = pcall(frame.IsMouseOver, frame)
+    return okOver and over or false
+end
+
+local function descendantUnderCursor(frame, budget)
+    if budget.n <= 0 or not frame.GetChildren or forbidden(frame) then return false end
+    local ok, children = pcall(function() return { frame:GetChildren() } end)
+    if not ok or not children then return false end
+    for i = 1, #children do
+        local child = children[i]
+        budget.n = budget.n - 1
+        if budget.n <= 0 then return false end
+        if underCursor(child) and (wheelEnabled(child) or descendantUnderCursor(child, budget)) then
+            return true
         end
-        frame = frame.GetParent and frame:GetParent() or nil
     end
+    return false
+end
+
+local function takesWheel(frame)
+    local top = nil
+    local steps = 0
+    while frame and frame ~= UIParent and frame ~= WorldFrame and steps < MAX_WALK do
+        steps = steps + 1
+        if wheelEnabled(frame) then return true end
+        top = frame
+        frame = parentOf(frame)
+    end
+    -- One walk of the window under the cursor. UIParent is the whole interface, so stop before it.
+    if top then return descendantUnderCursor(top, { n = MAX_DESCENDANTS }) end
     return false
 end
 
