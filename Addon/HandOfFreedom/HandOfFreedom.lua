@@ -66,39 +66,60 @@ end
 local MAX_WALK = 32
 local MAX_DESCENDANTS = 400
 
-local function forbidden(frame)
-    if not frame.IsForbidden then return false end
-    local ok, result = pcall(frame.IsForbidden, frame)
-    return ok and result or false
+-- Indexing a forbidden frame throws before a pcall around the call can run, and a combat query can
+-- return a secret value that throws when tested. Nameplates do both during a pull. Ask from inside
+-- one pcall; a thrown access means the frame tells us nothing.
+local function flag(frame, method)
+    if not frame then return false end
+    local ok, value = pcall(function()
+        local fn = frame[method]
+        if type(fn) ~= "function" then return false end
+        return fn(frame) and true or false
+    end)
+    return ok and value or false
+end
+
+local function same(frame, other)
+    local ok, equal = pcall(function() return frame == other end)
+    return ok and equal or false
 end
 
 local function wheelEnabled(frame)
-    if not frame or frame == WorldFrame or frame == UIParent or forbidden(frame) then return false end
-    if not frame.IsMouseWheelEnabled then return false end
-    local ok, enabled = pcall(frame.IsMouseWheelEnabled, frame)
-    return ok and enabled or false
+    if not frame or same(frame, WorldFrame) or same(frame, UIParent) or flag(frame, "IsForbidden") then return false end
+    return flag(frame, "IsMouseWheelEnabled")
 end
 
 local function parentOf(frame)
-    if not frame.GetParent then return nil end
-    local ok, parent = pcall(frame.GetParent, frame)
+    if not frame then return nil end
+    local ok, parent = pcall(function()
+        local fn = frame.GetParent
+        if type(fn) ~= "function" then return nil end
+        return fn(frame)
+    end)
     if ok then return parent end
+    return nil
+end
+
+local function childrenOf(frame)
+    local ok, children = pcall(function()
+        local fn = frame.GetChildren
+        if type(fn) ~= "function" then return nil end
+        return { fn(frame) }
+    end)
+    if ok then return children end
     return nil
 end
 
 -- Geometry, not mouse-enabled: the quest scroll frame is not mouse-enabled, but the cursor is over it.
 local function underCursor(frame)
-    if not frame or forbidden(frame) or not frame.IsVisible or not frame.IsMouseOver then return false end
-    local ok, visible = pcall(frame.IsVisible, frame)
-    if not ok or not visible then return false end
-    local okOver, over = pcall(frame.IsMouseOver, frame)
-    return okOver and over or false
+    if not frame or flag(frame, "IsForbidden") then return false end
+    return flag(frame, "IsVisible") and flag(frame, "IsMouseOver")
 end
 
 local function descendantUnderCursor(frame, budget)
-    if budget.n <= 0 or not frame.GetChildren or forbidden(frame) then return false end
-    local ok, children = pcall(function() return { frame:GetChildren() } end)
-    if not ok or not children then return false end
+    if budget.n <= 0 or flag(frame, "IsForbidden") then return false end
+    local children = childrenOf(frame)
+    if not children then return false end
     for i = 1, #children do
         local child = children[i]
         budget.n = budget.n - 1
@@ -115,7 +136,7 @@ end
 local function takesWheel(frame)
     local top = nil
     local steps = 0
-    while frame and frame ~= UIParent and frame ~= WorldFrame and steps < MAX_WALK do
+    while frame and not same(frame, UIParent) and not same(frame, WorldFrame) and steps < MAX_WALK do
         steps = steps + 1
         if wheelEnabled(frame) then return true end
         top = frame
@@ -130,9 +151,8 @@ end
 
 local state
 
--- The app only needs a fresh reading a few times a second: it ignores one older than 2 s. Walking the
--- frame tree on every rendered frame is what trips the game's addon-performance warning once the
--- interface is busy, so the walk runs when the cursor moves and at most a few times a second otherwise.
+-- The app ignores a reading older than 2 s, so a still cursor is walked a few times a second. Moving
+-- the cursor walks at once. One bad frame must not abort the rest: a nameplate in a pull is forbidden.
 local REFRESH = 0.2
 local lastX, lastY
 local nextCheck = 0
@@ -144,18 +164,23 @@ marker:SetScript("OnUpdate", function(_, elapsed)
     lastX, lastY = x, y
     nextCheck = REFRESH
 
-    local list = foci()
+    local listed, list = pcall(foci)
     local now = "world"
-    if list then
-        for _, frame in ipairs(list) do
-            if frame and frame ~= WorldFrame then
-                now = "window"
-                if takesWheel(frame) then
-                    now = "scroll"
-                    break
+    if listed and list then
+        -- ipairs on a secret list would throw outside the per-frame pcall and bring the popup back.
+        pcall(function()
+            for _, frame in ipairs(list) do
+                local read, kind = pcall(function()
+                    if not frame or same(frame, WorldFrame) then return nil end
+                    if takesWheel(frame) then return "scroll" end
+                    return "window"
+                end)
+                if read and kind then
+                    now = kind
+                    if kind == "scroll" then break end
                 end
             end
-        end
+        end)
     end
     if now ~= state then
         state = now
