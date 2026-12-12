@@ -103,6 +103,8 @@ local function descendantUnderCursor(frame, budget)
         local child = children[i]
         budget.n = budget.n - 1
         if budget.n <= 0 then return false end
+        -- Several children can overlap the cursor, and the scroll frame may be the last of them, so
+        -- check each one the cursor is over. Skip every subtree it misses.
         if underCursor(child) and (wheelEnabled(child) or descendantUnderCursor(child, budget)) then
             return true
         end
@@ -119,13 +121,29 @@ local function takesWheel(frame)
         top = frame
         frame = parentOf(frame)
     end
-    -- One walk of the window under the cursor. UIParent is the whole interface, so stop before it.
-    if top then return descendantUnderCursor(top, { n = MAX_DESCENDANTS }) end
+    -- The scroll frame can be a child of the window under the cursor, never its focus and never an
+    -- ancestor of it, so look down too. UIParent is the whole interface, so stop before it. The cursor
+    -- is already over the focus, so only descend when it is also over this window.
+    if top and underCursor(top) then return descendantUnderCursor(top, { n = MAX_DESCENDANTS }) end
     return false
 end
 
 local state
-marker:SetScript("OnUpdate", function()
+
+-- The app only needs a fresh reading a few times a second: it ignores one older than 2 s. Walking the
+-- frame tree on every rendered frame is what trips the game's addon-performance warning once the
+-- interface is busy, so the walk runs when the cursor moves and at most a few times a second otherwise.
+local REFRESH = 0.2
+local lastX, lastY
+local nextCheck = 0
+
+marker:SetScript("OnUpdate", function(_, elapsed)
+    nextCheck = nextCheck - elapsed
+    local x, y = GetCursorPosition()
+    if x == lastX and y == lastY and nextCheck > 0 then return end
+    lastX, lastY = x, y
+    nextCheck = REFRESH
+
     local list = foci()
     local now = "world"
     if list then
