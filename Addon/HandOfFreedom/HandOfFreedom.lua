@@ -151,9 +151,11 @@ end
 
 local state
 
--- The app ignores a reading older than 2 s, so a still cursor is walked a few times a second. Moving
--- the cursor walks at once. One bad frame must not abort the rest: a nameplate in a pull is forbidden.
-local REFRESH = 0.2
+-- The app ignores a reading older than 2 s. Moving the cursor walks at once. A still cursor is
+-- rechecked at 20 Hz: often enough that a turn or an orbit is not waiting on a stale window, and far
+-- less often than every rendered frame, which is what trips the addon-performance warning on a busy UI.
+-- One bad frame must not abort the rest: a nameplate in a pull is forbidden.
+local REFRESH = 0.05
 local lastX, lastY
 local nextCheck = 0
 
