@@ -149,6 +149,36 @@ local function takesWheel(frame)
     return false
 end
 
+-- The bottom-left chat draws faded and does not take the mouse, so GetMouseFoci reports the world
+-- and a swipe turns the camera. Hit testing ignores alpha: the panel is skipped because it is not a
+-- mouse target, while its rectangle still covers the messages and the wheel still scrolls it.
+local function rectContainsCursor(frame)
+    if not frame or flag(frame, "IsForbidden") or not flag(frame, "IsVisible") then return false end
+    local ok, hit = pcall(function()
+        local left, bottom, width, height = frame:GetRect()
+        if not left or not width or width <= 0 or not height or height <= 0 then return false end
+        local scale = frame:GetEffectiveScale()
+        if not scale or scale <= 0 then return false end
+        local x, y = GetCursorPosition()
+        x, y = x / scale, y / scale
+        return x >= left and x < left + width and y >= bottom and y < bottom + height
+    end)
+    return ok and hit or false
+end
+
+local function messageUnderCursor()
+    local names = CHAT_FRAMES
+    if type(names) ~= "table" then return false end
+    for i = 1, #names do
+        local name = names[i]
+        if type(name) == "string" then
+            local frame = _G[name]
+            if rectContainsCursor(frame) and wheelEnabled(frame) then return true end
+        end
+    end
+    return false
+end
+
 local state
 
 -- The app ignores a reading older than 2 s. Moving the cursor walks at once. A still cursor is
@@ -184,6 +214,8 @@ marker:SetScript("OnUpdate", function(_, elapsed)
             end
         end)
     end
+    -- A real window on top keeps its own result. Only the world-behind-the-chat case is upgraded.
+    if now == "world" and messageUnderCursor() then now = "scroll" end
     if now ~= state then
         state = now
         cells[2]:SetColorTexture(unpack(COLORS[now]))
